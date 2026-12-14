@@ -2,7 +2,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode,
+    routing::{delete, get},
+};
 use rusqlite::Connection;
 use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
@@ -39,6 +44,7 @@ pub fn router(conn: Connection, static_dir: &str) -> Router {
     Router::new()
         .route("/api/next", get(next))
         .route("/api/workouts", get(list).post(create))
+        .route("/api/workouts/last", delete(undo_last))
         .fallback_service(spa)
         .with_state(Arc::new(Mutex::new(conn)))
 }
@@ -87,6 +93,23 @@ async fn create(State(db): State<Db>, Json(workout): Json<Workout>) -> ApiResult
         .execute("INSERT INTO workouts (data) VALUES (?1)", [data])
         .map_err(internal)?;
     Ok(StatusCode::CREATED)
+}
+
+/// Undo for a mis-logged session; only the latest one, so older history stays intact.
+async fn undo_last(State(db): State<Db>) -> ApiResult<StatusCode> {
+    let deleted = db
+        .lock()
+        .map_err(internal)?
+        .execute(
+            "DELETE FROM workouts WHERE id = (SELECT MAX(id) FROM workouts)",
+            [],
+        )
+        .map_err(internal)?;
+    Ok(if deleted == 0 {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::NO_CONTENT
+    })
 }
 
 #[cfg(test)]
@@ -155,5 +178,25 @@ mod tests {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         let (_, list) = send(&app, "GET", "/api/workouts", None).await;
         assert_eq!(list, json!([]));
+    }
+
+    #[tokio::test]
+    async fn undo_removes_only_the_latest_workout() {
+        let app = app();
+        let (status, _) = send(&app, "DELETE", "/api/workouts/last", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        for day in ["A", "B"] {
+            let workout = json!({"day": day, "lifts": [{"lift": "squat", "weight_kg": 20.0, "reps": [5, 5, 5, 5, 5]}]});
+            send(&app, "POST", "/api/workouts", Some(workout)).await;
+        }
+        let (status, _) = send(&app, "DELETE", "/api/workouts/last", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        let (_, list) = send(&app, "GET", "/api/workouts", None).await;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["day"], "A");
+        let (_, plan) = send(&app, "GET", "/api/next", None).await;
+        assert_eq!(plan["day"], "B");
     }
 }

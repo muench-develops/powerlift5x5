@@ -23,7 +23,8 @@
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetch(path, init)
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
-    return res.status === 201 ? (undefined as T) : res.json()
+    const text = await res.text()
+    return text ? JSON.parse(text) : (undefined as T)
   }
 
   async function load() {
@@ -38,24 +39,36 @@
     }
   }
 
+  // Lifts without a tapped set were skipped, not failed: leave them out so they don't trigger a deload.
+  const logged = $derived(
+    plan
+      .map((l) => ({ lift: l.lift, weight_kg: l.weight_kg, reps: l.done.filter((r): r is number => r !== null) }))
+      .filter((l) => l.reps.length > 0),
+  )
+
   async function finish() {
     saving = true
-    const lifts = plan.map((l) => ({
-      lift: l.lift,
-      weight_kg: l.weight_kg,
-      reps: l.done.filter((r): r is number => r !== null),
-    }))
     try {
       await api('/api/workouts', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ day, lifts }),
+        body: JSON.stringify({ day, lifts: logged }),
       })
       await load()
     } catch (e) {
       error = `Could not save: ${e}`
     } finally {
       saving = false
+    }
+  }
+
+  async function undoLast() {
+    if (!confirm('Delete the latest workout?')) return
+    try {
+      await api('/api/workouts/last', { method: 'DELETE' })
+      await load()
+    } catch (e) {
+      error = `Could not undo: ${e}`
     }
   }
 
@@ -86,15 +99,16 @@
     </section>
   {/each}
 
-  <button class="finish" disabled={saving || plan.length === 0} onclick={finish}>Finish workout</button>
+  <button class="finish" disabled={saving || logged.length === 0} onclick={finish}>Finish workout</button>
 
   {#if history.length}
     <h2>History</h2>
     <ul class="history">
-      {#each history as w (w.id)}
+      {#each history as w, i (w.id)}
         <li>
           <strong>{w.logged_at.slice(0, 10)} · {w.day}</strong>
           {w.lifts.map((l) => `${names[l.lift]} ${l.weight_kg}kg ${l.reps.join('/')}`).join(', ')}
+          {#if i === 0}<button class="undo" onclick={undoLast}>Undo</button>{/if}
         </li>
       {/each}
     </ul>
@@ -174,6 +188,14 @@
     list-style: none;
     padding: 0;
     color: #d1d5db;
+  }
+  .undo {
+    margin-left: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid #6b7280;
+    border-radius: 0.5rem;
+    background: transparent;
+    color: inherit;
   }
   .history li {
     padding: 0.5rem 0;

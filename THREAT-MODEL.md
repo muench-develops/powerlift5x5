@@ -10,7 +10,7 @@ Tests (`#[cfg(test)]`, `web/src/*.test.ts`) and CI files do not ship in the imag
 
 ## Principals
 
-- P1 LAN client / browser: anyone who reaches port 8080. Controls: HTTP method, path, headers, JSON body. Trusted for: reading and adding workouts (no auth by design, assumed).
+- P1 LAN client / browser: anyone who reaches port 8080. Controls: HTTP method, path, headers, JSON body. Trusted for: reading and adding workouts, and undoing the latest one (no auth by design, assumed).
 - P2 Operator: runs the container. Controls: env vars `DB_PATH`, `STATIC_DIR`, `BIND_ADDR`, the `/data` volume. Trusted for: everything.
 - P3 CI on `main`: builds and publishes the image to GHCR. Controls: the published image. Trusted for: release.
 
@@ -40,12 +40,12 @@ Tests (`#[cfg(test)]`, `web/src/*.test.ts`) and CI files do not ship in the imag
 
 - paths: `src/**`, `web/src/**`
 - reached by: P1
-- input: request path, JSON body of `POST /api/workouts`
+- input: request path, JSON body of `POST /api/workouts`, `DELETE /api/workouts/last`
 - invariants:
   - I1 Every stored workout passes `Workout::is_valid` before insert. Enforced: `src/app.rs` `create`, `src/program.rs` `Workout::is_valid`.
   - I2 SQL uses bound parameters only. Enforced: `src/app.rs` `create`, `history`.
   - I3 Static files are served only from `STATIC_DIR`. Enforced: `src/app.rs` `router` (tower-http `ServeDir`).
-- sinks: SQLite insert, file reads under `STATIC_DIR`
+- sinks: SQLite insert and delete of the latest row, file reads under `STATIC_DIR`
 
 ### S2 Build and release
 
@@ -59,4 +59,4 @@ Tests (`#[cfg(test)]`, `web/src/*.test.ts`) and CI files do not ship in the imag
 
 ## Global invariants
 
-- G1 Workout data is never deleted by the app; there is no delete route. Enforced: `src/app.rs` `router`.
+- G1 The app deletes at most the latest workout (undo of a mis-logged session); older history is never deleted or changed. Enforced: `src/app.rs` `undo_last`.

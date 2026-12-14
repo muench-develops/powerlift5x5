@@ -82,7 +82,7 @@ impl Workout {
                 self.day.lifts().contains(&l.lift)
                     && self.lifts.iter().filter(|o| o.lift == l.lift).count() == 1
                     && (0.0..=500.0).contains(&l.weight_kg)
-                    && l.reps.len() <= usize::from(l.lift.sets())
+                    && (1..=usize::from(l.lift.sets())).contains(&l.reps.len())
                     && l.reps.iter().all(|&r| r <= REPS)
             })
     }
@@ -260,6 +260,7 @@ mod tests {
         let mut twice = session(Day::A, Lift::Squat, 60.0, &FULL);
         twice.lifts.push(twice.lifts[0].clone());
         assert!(!twice.is_valid());
+        assert!(!session(Day::A, Lift::Squat, 60.0, &[]).is_valid());
     }
 
     #[test]
