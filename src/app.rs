@@ -113,8 +113,7 @@ async fn put_settings(State(db): State<Db>, Json(new): Json<Settings>) -> ApiRes
     db.lock()
         .map_err(internal)?
         .execute(
-            "INSERT INTO settings (id, data) VALUES (1, ?1)
-             ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+            "INSERT INTO settings (id, data) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
             [data],
         )
         .map_err(internal)?;
