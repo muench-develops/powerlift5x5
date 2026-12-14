@@ -46,7 +46,7 @@ jobs:
       # The runner itself runs in Docker: a bind mount would show MegaLinter an empty folder, so copy the checkout in.
       - name: MegaLinter
         run: |
-          cid=$(docker create -e VALIDATE_ALL_CODEBASE=true -e DEFAULT_WORKSPACE=/tmp/lint oxsecurity/megalinter:v10.2.0)
+          cid=$(docker create -e VALIDATE_ALL_CODEBASE=true -e DEFAULT_WORKSPACE=/tmp/lint ghcr.io/oxsecurity/megalinter:v10.2.0)
           echo "ML_CONTAINER=$cid" >> "$GITHUB_ENV"
           docker cp . "$cid:/tmp/lint"
           docker start -a "$cid"
