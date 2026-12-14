@@ -5,6 +5,17 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
+# CI runs this stage (`docker build --target rust-test .`): the self-hosted runner has no Rust toolchain.
+FROM rust:1-slim AS rust-test
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY web/index.html ./web/index.html
+RUN rustup component add rustfmt clippy \
+    && cargo fmt --check \
+    && cargo clippy --all-targets --locked -- -D warnings \
+    && cargo test --locked
+
 FROM rust:1-slim AS api
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
