@@ -9,3 +9,7 @@ DISABLE_LINTERS:
   - EDITORCONFIG_EDITORCONFIG_CHECKER
   # Whitespace errors are already caught by editorconfig-checker
   - REPOSITORY_GIT_DIFF
+  # Types are checked by svelte-check; ts-standard cannot find web/tsconfig.json from the repo root
+  - TYPESCRIPT_STANDARD
+# Lockfile funding URLs are not ours; the favicon link is root-relative and served by Vite
+SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (package-lock\.json|web/index\.html)

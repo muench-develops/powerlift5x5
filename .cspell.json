@@ -1,0 +1,10 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "ignorePaths": ["**/package-lock.json", "**/Cargo.lock", "**/node_modules/**", "target/**", "megalinter-reports/**"],
+  "words": [
+    "Bankdrücken", "clippy", "deadlift", "deadlifts", "deload", "deloads", "distroless", "Einstellungen", "graphify",
+    "homeserver", "julianday", "Kniebeuge", "Kreuzheben", "Langhantelrudern", "madcow", "misconfig", "muench",
+    "nonroot", "oneshot", "powerlift", "pycache", "rustup", "Schrägbankdrücken", "Schulterdrücken", "venv", "vite"
+  ]
+}
