@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { kg, liftNames, longDate, type Plan } from './api'
+  import { liftNames, longDate, type Plan } from './api'
+  import { setsLabel } from './format'
 
   let { plans, dates, onstart }: { plans: Plan[]; dates: Date[]; onstart: () => void } = $props()
   const [next, ...later] = $derived(plans)
@@ -16,7 +17,7 @@
     </div>
     <ul class="card">
       {#each next.lifts as l (l.lift)}
-        <li><span>{liftNames[l.lift]}</span><span>{l.sets}×{l.reps} {kg(l.weight_kg)}</span></li>
+        <li><span>{liftNames[l.lift]}</span><span class="sets-label">{setsLabel(l.sets)}</span></li>
       {/each}
     </ul>
     <button class="primary" onclick={onstart}>Workout starten</button>
@@ -30,7 +31,7 @@
       </div>
       <ul class="card muted">
         {#each p.lifts as l (l.lift)}
-          <li><span>{liftNames[l.lift]}</span><span>{l.sets}×{l.reps} {kg(l.weight_kg)}</span></li>
+          <li><span>{liftNames[l.lift]}</span><span class="sets-label">{setsLabel(l.sets)}</span></li>
         {/each}
       </ul>
     {/each}
