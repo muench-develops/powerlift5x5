@@ -10,8 +10,4 @@ target/
 *.log
 megalinter-reports/
 graphify-out/
-
-
-# Added by cargo
-
-/target
+*.db

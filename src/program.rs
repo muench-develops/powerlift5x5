@@ -74,6 +74,19 @@ impl Day {
     }
 }
 
+impl Workout {
+    /// Rejects input that cannot come from a real session (trust boundary for the API).
+    pub fn is_valid(&self) -> bool {
+        !self.lifts.is_empty()
+            && self.lifts.iter().all(|l| {
+                self.day.lifts().contains(&l.lift)
+                    && (0.0..=500.0).contains(&l.weight_kg)
+                    && l.reps.len() <= usize::from(l.lift.sets())
+                    && l.reps.iter().all(|&r| r <= REPS)
+            })
+    }
+}
+
 /// True when every prescribed set was completed with full reps.
 fn succeeded(log: &LiftLog) -> bool {
     log.reps.len() >= usize::from(log.lift.sets()) && log.reps.iter().all(|&r| r >= REPS)
@@ -87,7 +100,11 @@ fn deload(weight_kg: f64) -> f64 {
 fn next_weight(lift: Lift, history: &[Workout]) -> f64 {
     let mut weight = lift.start_kg();
     let mut fails = 0;
-    for log in history.iter().flat_map(|w| &w.lifts).filter(|l| l.lift == lift) {
+    for log in history
+        .iter()
+        .flat_map(|w| &w.lifts)
+        .filter(|l| l.lift == lift)
+    {
         if succeeded(log) {
             weight = log.weight_kg + lift.increment_kg();
             fails = 0;
@@ -128,11 +145,22 @@ mod tests {
     use super::*;
 
     fn session(day: Day, lift: Lift, weight_kg: f64, reps: &[u8]) -> Workout {
-        Workout { day, lifts: vec![LiftLog { lift, weight_kg, reps: reps.to_vec() }] }
+        Workout {
+            day,
+            lifts: vec![LiftLog {
+                lift,
+                weight_kg,
+                reps: reps.to_vec(),
+            }],
+        }
     }
 
     fn weight_of(plan: &Plan, lift: Lift) -> f64 {
-        plan.lifts.iter().find(|l| l.lift == lift).unwrap().weight_kg
+        plan.lifts
+            .iter()
+            .find(|l| l.lift == lift)
+            .unwrap()
+            .weight_kg
     }
 
     const FULL: [u8; 5] = [5; 5];
@@ -144,8 +172,12 @@ mod tests {
         assert_eq!(plan.day, Day::A);
         assert_eq!(
             plan.lifts,
-            [Lift::Squat, Lift::Bench, Lift::Row]
-                .map(|lift| PlannedLift { lift, weight_kg: 20.0, sets: 5, reps: 5 })
+            [Lift::Squat, Lift::Bench, Lift::Row].map(|lift| PlannedLift {
+                lift,
+                weight_kg: 20.0,
+                sets: 5,
+                reps: 5
+            })
         );
     }
 
@@ -153,9 +185,16 @@ mod tests {
     fn days_alternate_and_b_has_deadlift_one_by_five() {
         let plan = next_workout(&[session(Day::A, Lift::Squat, 20.0, &FULL)]);
         assert_eq!(plan.day, Day::B);
-        let dl = plan.lifts.iter().find(|l| l.lift == Lift::Deadlift).unwrap();
+        let dl = plan
+            .lifts
+            .iter()
+            .find(|l| l.lift == Lift::Deadlift)
+            .unwrap();
         assert_eq!((dl.weight_kg, dl.sets, dl.reps), (40.0, 1, 5));
-        assert_eq!(next_workout(&[session(Day::B, Lift::Squat, 20.0, &FULL)]).day, Day::A);
+        assert_eq!(
+            next_workout(&[session(Day::B, Lift::Squat, 20.0, &FULL)]).day,
+            Day::A
+        );
     }
 
     #[test]
@@ -200,6 +239,23 @@ mod tests {
             session(Day::B, Lift::Squat, 62.5, &MISSED),
         ];
         assert_eq!(weight_of(&next_workout(&history), Lift::Squat), 62.5);
+    }
+
+    #[test]
+    fn validation_rejects_impossible_sessions() {
+        assert!(session(Day::A, Lift::Squat, 60.0, &FULL).is_valid());
+        assert!(
+            !Workout {
+                day: Day::A,
+                lifts: vec![]
+            }
+            .is_valid()
+        );
+        assert!(!session(Day::A, Lift::Deadlift, 60.0, &[5]).is_valid());
+        assert!(!session(Day::A, Lift::Squat, -1.0, &FULL).is_valid());
+        assert!(!session(Day::A, Lift::Squat, f64::NAN, &FULL).is_valid());
+        assert!(!session(Day::A, Lift::Squat, 60.0, &[5, 5, 5, 5, 5, 5]).is_valid());
+        assert!(!session(Day::A, Lift::Squat, 60.0, &[6]).is_valid());
     }
 
     #[test]
