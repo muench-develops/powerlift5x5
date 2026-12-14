@@ -28,7 +28,9 @@ docker login ghcr.io   # PAT with read:packages, the repo is private
 docker compose pull && docker compose up -d
 ```
 
-Data lives in the `data` volume (`/data/powerlift.db`). There is no login: keep the port on your LAN
+Data lives in the `data` volume (`/data/powerlift.db`). The `backup` service writes a daily copy to
+`./backups/powerlift-YYYY-MM-DD.db` next to the compose file and keeps 30 days; include that folder in
+your server backup. Restore: stop the app, copy a backup over `/data/powerlift.db`, start again. There is no login: keep the port on your LAN
 or put it behind a reverse proxy with authentication.
 
 ## Workflow

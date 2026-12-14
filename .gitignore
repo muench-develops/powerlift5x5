@@ -11,3 +11,4 @@ target/
 megalinter-reports/
 graphify-out/
 *.db
+backups/
