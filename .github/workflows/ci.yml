@@ -112,19 +112,19 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t "$IMAGE:${{ github.sha }}" .
-      # Random host port and a per-run name: the runner is a shared home server.
+      # The runner is itself a container, so it cannot reach host ports: curl from inside the app's network namespace.
       - name: Smoke test
         run: |
           name="powerlift5x5-ci-${{ github.run_id }}"
           echo "SMOKE_CONTAINER=$name" >> "$GITHUB_ENV"
-          docker run -d --name "$name" --read-only -p 127.0.0.1::8080 "$IMAGE:${{ github.sha }}" # DevSkim: ignore DS162092
-          url="http://$(docker port "$name" 8080 | head -1)" # DevSkim: ignore DS137138
-          for _ in $(seq 1 20); do curl -fs "$url/api/upcoming" && break; sleep 1; done
-          curl -fs -X POST -H 'content-type: application/json' \
+          docker run -d --name "$name" --read-only "$IMAGE:${{ github.sha }}"
+          http() { docker run --rm --network "container:$name" curlimages/curl:8.24.0 -fs "$@"; }
+          for _ in $(seq 1 20); do http localhost:8080/api/upcoming >/dev/null && break; sleep 1; done
+          http -X POST -H 'content-type: application/json' \
             -d '{"day":"A","lifts":[{"lift":"squat","weight_kg":20,"reps":[5,5,5,5,5]}]}' \
-            "$url/api/workouts"
-          curl -fs "$url/api/upcoming" | grep -q '^\[{"day":"B"'
-          curl -fs "$url/" | grep -q '<div id="app">'
+            localhost:8080/api/workouts
+          http localhost:8080/api/upcoming | grep -q '^\[{"day":"B"'
+          http localhost:8080/ | grep -q '<div id="app">'
       - name: Remove smoke test container
         if: always()
         run: docker rm -fv "$SMOKE_CONTAINER" || true
