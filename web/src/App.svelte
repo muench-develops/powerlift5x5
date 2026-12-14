@@ -20,6 +20,9 @@
   let error = $state('')
   let saving = $state(false)
 
+  // SQLite datetime('now') is UTC without a zone marker.
+  const localDate = (utc: string) => new Date(`${utc.replace(' ', 'T')}Z`).toLocaleDateString()
+
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetch(path, init)
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
@@ -106,7 +109,7 @@
     <ul class="history">
       {#each history as w, i (w.id)}
         <li>
-          <strong>{w.logged_at.slice(0, 10)} · {w.day}</strong>
+          <strong>{localDate(w.logged_at)} · {w.day}</strong>
           {w.lifts.map((l) => `${names[l.lift]} ${l.weight_kg}kg ${l.reps.join('/')}`).join(', ')}
           {#if i === 0}<button class="undo" onclick={undoLast}>Undo</button>{/if}
         </li>

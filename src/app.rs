@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
     extract::State,
     http::StatusCode,
-    routing::{delete, get},
+    routing::{any, delete, get},
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -45,6 +45,7 @@ pub fn router(conn: Connection, static_dir: &str) -> Router {
         .route("/api/next", get(next))
         .route("/api/workouts", get(list).post(create))
         .route("/api/workouts/last", delete(undo_last))
+        .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .fallback_service(spa)
         .with_state(Arc::new(Mutex::new(conn)))
 }
@@ -178,6 +179,16 @@ mod tests {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         let (_, list) = send(&app, "GET", "/api/workouts", None).await;
         assert_eq!(list, json!([]));
+    }
+
+    #[tokio::test]
+    async fn unknown_api_path_is_404_not_the_spa() {
+        // `web/` holds the SPA source index.html, so the fallback would answer 200 without the fix.
+        let app = router(open_db(":memory:").unwrap(), "web");
+        let (status, _) = send(&app, "GET", "/", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = send(&app, "GET", "/api/workout", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
