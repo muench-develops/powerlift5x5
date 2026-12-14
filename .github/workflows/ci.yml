@@ -56,13 +56,9 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test)
     runs-on: [self-hosted, homeserver]
-    container: rust:1
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: Swatinem/rust-cache@v2.9.3
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: docker build --target rust-test .
 
   web:
     name: Web (check, test, build)
