@@ -119,13 +119,8 @@ jobs:
           echo "SMOKE_CONTAINER=$name" >> "$GITHUB_ENV"
           docker run -d --name "$name" --read-only "$IMAGE:${{ github.sha }}"
           http() { docker run --rm --network "container:$name" curlimages/curl:8.24.0 -fs "$@"; }
-<<<<<<< HEAD
-          app="http://127.0.0.1:8080" # DevSkim: ignore DS162092,DS137138
-          for _ in $(seq 1 20); do http "$app/api/upcoming" >/dev/null && break; sleep 1; done
-=======
           app=127.0.0.1:8080 # DevSkim: ignore DS162092
-          for _ in $(seq 1 20); do http "$app/api/next" >/dev/null && break; sleep 1; done
->>>>>>> feat/initial-setup
+          for _ in $(seq 1 20); do http "$app/api/upcoming" >/dev/null && break; sleep 1; done
           http -X POST -H 'content-type: application/json' \
             -d '{"day":"A","lifts":[{"lift":"squat","weight_kg":20,"reps":[5,5,5,5,5]}]}' \
             "$app/api/workouts"
