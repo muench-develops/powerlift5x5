@@ -1,0 +1,213 @@
+//! HTTP API and SQLite storage. History is the only state; plans are derived from it.
+
+use std::sync::{Arc, Mutex};
+
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode,
+    routing::{any, delete, get},
+};
+use rusqlite::Connection;
+use serde::Serialize;
+use tower_http::services::{ServeDir, ServeFile};
+
+use crate::program::{Plan, Workout, next_workout};
+
+// shortcut: one connection behind a mutex, fine for a single user; switch to a pool if it ever gets concurrent users.
+type Db = Arc<Mutex<Connection>>;
+type ApiResult<T> = Result<T, StatusCode>;
+
+#[derive(Serialize)]
+pub struct LoggedWorkout {
+    id: i64,
+    logged_at: String,
+    #[serde(flatten)]
+    workout: Workout,
+}
+
+pub fn open_db(path: &str) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS workouts (
+            id INTEGER PRIMARY KEY,
+            logged_at TEXT NOT NULL DEFAULT (datetime('now')),
+            data TEXT NOT NULL
+        );",
+    )?;
+    Ok(conn)
+}
+
+pub fn router(conn: Connection, static_dir: &str) -> Router {
+    let spa =
+        ServeDir::new(static_dir).fallback(ServeFile::new(format!("{static_dir}/index.html")));
+    Router::new()
+        .route("/api/next", get(next))
+        .route("/api/workouts", get(list).post(create))
+        .route("/api/workouts/last", delete(undo_last))
+        .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
+        .fallback_service(spa)
+        .with_state(Arc::new(Mutex::new(conn)))
+}
+
+fn internal(e: impl std::fmt::Display) -> StatusCode {
+    eprintln!("internal error: {e}");
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
+fn history(db: &Db) -> ApiResult<Vec<LoggedWorkout>> {
+    let conn = db.lock().map_err(internal)?;
+    let mut stmt = conn
+        .prepare("SELECT id, logged_at, data FROM workouts ORDER BY id")
+        .map_err(internal)?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?)))
+        .map_err(internal)?;
+    rows.map(|row| {
+        let (id, logged_at, data) = row.map_err(internal)?;
+        let workout = serde_json::from_str(&data).map_err(internal)?;
+        Ok(LoggedWorkout {
+            id,
+            logged_at,
+            workout,
+        })
+    })
+    .collect()
+}
+
+async fn list(State(db): State<Db>) -> ApiResult<Json<Vec<LoggedWorkout>>> {
+    history(&db).map(Json)
+}
+
+async fn next(State(db): State<Db>) -> ApiResult<Json<Plan>> {
+    let workouts: Vec<Workout> = history(&db)?.into_iter().map(|w| w.workout).collect();
+    Ok(Json(next_workout(&workouts)))
+}
+
+async fn create(State(db): State<Db>, Json(workout): Json<Workout>) -> ApiResult<StatusCode> {
+    if !workout.is_valid() {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let data = serde_json::to_string(&workout).map_err(internal)?;
+    db.lock()
+        .map_err(internal)?
+        .execute("INSERT INTO workouts (data) VALUES (?1)", [data])
+        .map_err(internal)?;
+    Ok(StatusCode::CREATED)
+}
+
+/// Undo for a mis-logged session; only the latest one, so older history stays intact.
+async fn undo_last(State(db): State<Db>) -> ApiResult<StatusCode> {
+    let deleted = db
+        .lock()
+        .map_err(internal)?
+        .execute(
+            "DELETE FROM workouts WHERE id = (SELECT MAX(id) FROM workouts)",
+            [],
+        )
+        .map_err(internal)?;
+    Ok(if deleted == 0 {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::NO_CONTENT
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    fn app() -> Router {
+        router(open_db(":memory:").unwrap(), "does-not-exist")
+    }
+
+    async fn send(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    #[tokio::test]
+    async fn logging_a_workout_advances_the_plan() {
+        let app = app();
+        let (status, plan) = send(&app, "GET", "/api/next", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(plan["day"], "A");
+        assert_eq!(
+            plan["lifts"][0],
+            json!({"lift": "squat", "weight_kg": 20.0, "sets": 5, "reps": 5})
+        );
+
+        let workout = json!({"day": "A", "lifts": [{"lift": "squat", "weight_kg": 20.0, "reps": [5, 5, 5, 5, 5]}]});
+        let (status, _) = send(&app, "POST", "/api/workouts", Some(workout)).await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        let (_, plan) = send(&app, "GET", "/api/next", None).await;
+        assert_eq!(plan["day"], "B");
+        assert_eq!(plan["lifts"][0]["weight_kg"], 22.5);
+
+        let (_, list) = send(&app, "GET", "/api/workouts", None).await;
+        assert_eq!(list[0]["day"], "A");
+        assert_eq!(list[0]["id"], 1);
+    }
+
+    #[tokio::test]
+    async fn invalid_workout_is_rejected() {
+        let app = app();
+        let bad = json!({"day": "A", "lifts": []});
+        let (status, _) = send(&app, "POST", "/api/workouts", Some(bad)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (_, list) = send(&app, "GET", "/api/workouts", None).await;
+        assert_eq!(list, json!([]));
+    }
+
+    #[tokio::test]
+    async fn unknown_api_path_is_404_not_the_spa() {
+        // `web/` holds the SPA source index.html, so the fallback would answer 200 without the fix.
+        let app = router(open_db(":memory:").unwrap(), "web");
+        let (status, _) = send(&app, "GET", "/", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = send(&app, "GET", "/api/workout", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn undo_removes_only_the_latest_workout() {
+        let app = app();
+        let (status, _) = send(&app, "DELETE", "/api/workouts/last", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        for day in ["A", "B"] {
+            let workout = json!({"day": day, "lifts": [{"lift": "squat", "weight_kg": 20.0, "reps": [5, 5, 5, 5, 5]}]});
+            send(&app, "POST", "/api/workouts", Some(workout)).await;
+        }
+        let (status, _) = send(&app, "DELETE", "/api/workouts/last", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        let (_, list) = send(&app, "GET", "/api/workouts", None).await;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["day"], "A");
+        let (_, plan) = send(&app, "GET", "/api/next", None).await;
+        assert_eq!(plan["day"], "B");
+    }
+}

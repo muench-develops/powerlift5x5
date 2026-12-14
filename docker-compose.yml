@@ -1,0 +1,37 @@
+services:
+  powerlift5x5:
+    image: ghcr.io/muench-develops/powerlift5x5:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
+  # Daily consistent copy of the DB to ./backups on the host (kept 30 days), so a lost volume is recoverable.
+  backup:
+    image: alpine:3
+    restart: unless-stopped
+    volumes:
+      - data:/data
+      - ./backups:/backups
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - sh
+      - -c
+      - |
+        apk add --no-cache sqlite >/dev/null
+        while true; do
+          if [ -f /data/powerlift.db ]; then
+            sqlite3 /data/powerlift.db ".backup /backups/powerlift-$$(date +%F).db"
+            find /backups -name 'powerlift-*.db' -mtime +30 -delete
+          fi
+          sleep 86400
+        done
+
+volumes:
+  data:

@@ -15,19 +15,26 @@ concurrency:
 jobs:
   editorconfig:
     name: editorconfig-checker
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: editorconfig-checker/action-editorconfig-checker@v3.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: editorconfig-checker/action-editorconfig-checker@51f63319f592f97930c73d9c46184d20bd206393 # v3.0.0
+        with:
+          version: v4.0.2
       - run: editorconfig-checker
 
   trivy:
     name: Trivy (fs scan)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: aquasecurity/trivy-action@v0.36.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
           scan-type: fs
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
@@ -36,19 +43,107 @@ jobs:
 
   megalinter:
     name: MegaLinter
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: oxsecurity/megalinter@v10.2.0
-        env:
-          VALIDATE_ALL_CODEBASE: true
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-artifact@v4
+      # The runner itself runs in Docker: a bind mount would show MegaLinter an empty folder, so copy the checkout in.
+      - name: MegaLinter
+        run: |
+          cid=$(docker create -e VALIDATE_ALL_CODEBASE=true -e DEFAULT_WORKSPACE=/tmp/lint ghcr.io/oxsecurity/megalinter:v10.2.0)
+          echo "ML_CONTAINER=$cid" >> "$GITHUB_ENV"
+          docker cp . "$cid:/tmp/lint"
+          docker start -a "$cid"
+      - name: Collect reports
+        if: always()
+        run: |
+          docker cp "$ML_CONTAINER:/tmp/lint/megalinter-reports" . || true
+          docker rm -f "$ML_CONTAINER" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: megalinter-reports
           path: megalinter-reports
+
+  rust:
+    name: Rust (fmt, clippy, test)
+    runs-on: [self-hosted, homeserver]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --target rust-test .
+
+  web:
+    name: Web (check, test, build)
+    runs-on: [self-hosted, homeserver]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+  image:
+    name: Docker image (build, smoke test, scan, publish on main)
+    needs: [rust, web]
+    runs-on: [self-hosted, homeserver]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t "$IMAGE:${{ github.sha }}" .
+      # The runner is itself a container, so it cannot reach host ports: curl from inside the app's network namespace.
+      - name: Smoke test
+        run: |
+          name="powerlift5x5-ci-${{ github.run_id }}"
+          echo "SMOKE_CONTAINER=$name" >> "$GITHUB_ENV"
+          docker run -d --name "$name" --read-only "$IMAGE:${{ github.sha }}"
+          http() { docker run --rm --network "container:$name" curlimages/curl:8.24.0 -fs "$@"; }
+          app=127.0.0.1:8080 # DevSkim: ignore DS162092
+          for _ in $(seq 1 20); do http "$app/api/next" >/dev/null && break; sleep 1; done
+          http -X POST -H 'content-type: application/json' \
+            -d '{"day":"A","lifts":[{"lift":"squat","weight_kg":20,"reps":[5,5,5,5,5]}]}' \
+            "$app/api/workouts"
+          http "$app/api/next" | grep -q '"day":"B"'
+          http "$app/" | grep -q '<div id="app">'
+      - name: Remove smoke test container
+        if: always()
+        run: docker rm -fv "$SMOKE_CONTAINER" || true
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:latest"
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"

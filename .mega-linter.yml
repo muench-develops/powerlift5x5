@@ -7,3 +7,11 @@ FILEIO_REPORTER: false
 DISABLE_LINTERS:
   - REPOSITORY_TRIVY
   - EDITORCONFIG_EDITORCONFIG_CHECKER
+  # Whitespace errors are already caught by editorconfig-checker
+  - REPOSITORY_GIT_DIFF
+  # Types are checked by svelte-check; ts-standard cannot find web/tsconfig.json from the repo root
+  - TYPESCRIPT_STANDARD
+# Lockfile funding URLs are not ours; the favicon link is root-relative and served by Vite
+# Explicit path: actionlint only finds its config next to a .git folder
+ACTION_ACTIONLINT_ARGUMENTS: -config-file .github/actionlint.yaml
+SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (package-lock\.json|web/index\.html)
