@@ -100,7 +100,16 @@ fn settings(db: &Db) -> ApiResult<Settings> {
 
 async fn upcoming_plans(State(db): State<Db>) -> ApiResult<Json<Vec<Plan>>> {
     let workouts: Vec<Workout> = history(&db)?.into_iter().map(|w| w.workout).collect();
-    Ok(Json(upcoming(&workouts, &settings(&db)?, 3)))
+    let days_off: f64 = db
+        .lock()
+        .map_err(internal)?
+        .query_row(
+            "SELECT COALESCE(julianday('now') - julianday(MAX(logged_at)), 0) FROM workouts",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    Ok(Json(upcoming(&workouts, &settings(&db)?, 3, days_off)))
 }
 
 async fn get_settings(State(db): State<Db>) -> ApiResult<Json<Settings>> {
@@ -247,6 +256,20 @@ mod tests {
         s["days"] = json!([]);
         let (status, _) = send(&app, "PUT", "/api/settings", Some(s)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn three_weeks_off_lightens_the_next_workout() {
+        let conn = open_db(":memory:").unwrap();
+        conn.execute(
+            "INSERT INTO workouts (logged_at, data) VALUES (datetime('now', '-22 days'), ?1)",
+            [r#"{"day":"A","lifts":[{"lift":"squat","weight_kg":60,"reps":[5,5,5,5,5]}]}"#],
+        )
+        .unwrap();
+        let app = router(conn, "does-not-exist");
+        let (_, plan) = send(&app, "GET", "/api/upcoming", None).await;
+        assert_eq!(plan[0]["break_deload_pct"], 20);
+        assert_eq!(plan[0]["lifts"][0]["weight_kg"], 50.0);
     }
 
     #[tokio::test]

@@ -76,6 +76,8 @@ pub struct PlannedLift {
 pub struct Plan {
     pub day: Day,
     pub program: Program,
+    /// How much lighter than normal because of a long training break (0 = none).
+    pub break_deload_pct: u8,
     pub lifts: Vec<PlannedLift>,
 }
 
@@ -267,6 +269,16 @@ fn deload(weight_kg: f64, start_kg: f64) -> f64 {
     ((weight_kg * 0.9 / PLATE_STEP_KG).floor() * PLATE_STEP_KG).max(floor_kg(start_kg))
 }
 
+/// 10 % per full week off beyond the first, from two weeks on, at most 30 %.
+fn break_deload_pct(days_off: f64) -> u8 {
+    let weeks = (days_off / 7.0).floor();
+    if weeks < 2.0 {
+        0
+    } else {
+        ((weeks - 1.0) * 10.0).min(30.0) as u8
+    }
+}
+
 /// Reference weight `W` for `lift`, replaying the sessions of `program` in order.
 fn next_weight(program: Program, lift: Lift, history: &[Workout], settings: &Settings) -> f64 {
     let cfg = settings.lift(lift);
@@ -322,6 +334,10 @@ fn plan_lift(program: Program, day: Day, lift: Lift, w: f64, cfg: LiftSettings) 
 /// The recommended next workout of the selected program, given history ordered oldest first.
 // shortcut: switching programs starts the new one from the start weights, ignoring the old one's history; seed from it if users switch often.
 pub fn next_workout(history: &[Workout], settings: &Settings) -> Plan {
+    plan_next(history, settings, 0)
+}
+
+fn plan_next(history: &[Workout], settings: &Settings, break_deload_pct: u8) -> Plan {
     let program = settings.program;
     let days = program.days();
     let day = history
@@ -334,13 +350,20 @@ pub fn next_workout(history: &[Workout], settings: &Settings) -> Plan {
         .lifts(day)
         .iter()
         .map(|&lift| {
-            let w = next_weight(program, lift, history, settings);
-            plan_lift(program, day, lift, w, settings.lift(lift))
+            let cfg = settings.lift(lift);
+            let mut w = next_weight(program, lift, history, settings);
+            if break_deload_pct > 0 {
+                let kept = 1.0 - f64::from(break_deload_pct) / 100.0;
+                w = ((w * kept / PLATE_STEP_KG).floor() * PLATE_STEP_KG)
+                    .max(floor_kg(cfg.start_kg));
+            }
+            plan_lift(program, day, lift, w, cfg)
         })
         .collect();
     Plan {
         day,
         program,
+        break_deload_pct,
         lifts,
     }
 }
@@ -364,11 +387,22 @@ impl Plan {
 }
 
 /// The next `count` workouts, assuming each one is completed in full.
-pub fn upcoming(history: &[Workout], settings: &Settings, count: usize) -> Vec<Plan> {
+/// `days_off` since the last logged workout lightens the first one after a long break.
+pub fn upcoming(
+    history: &[Workout],
+    settings: &Settings,
+    count: usize,
+    days_off: f64,
+) -> Vec<Plan> {
+    let first_pct = if history.is_empty() {
+        0
+    } else {
+        break_deload_pct(days_off)
+    };
     let mut projected = history.to_vec();
     (0..count)
-        .map(|_| {
-            let plan = next_workout(&projected, settings);
+        .map(|i| {
+            let plan = plan_next(&projected, settings, if i == 0 { first_pct } else { 0 });
             projected.push(plan.as_completed());
             plan
         })
@@ -530,6 +564,7 @@ mod tests {
             &[session(Day::B, Lift::Squat, 60.0, &MISSED)],
             &Settings::default(),
             3,
+            0.0,
         );
         assert_eq!(
             plans.iter().map(|p| p.day).collect::<Vec<_>>(),
@@ -621,7 +656,7 @@ mod tests {
                 increment_kg: 2.5,
             },
         );
-        let plans = upcoming(&[], &s, 3);
+        let plans = upcoming(&[], &s, 3, 0.0);
         assert_eq!(
             plans.iter().map(|p| p.day).collect::<Vec<_>>(),
             [Day::A, Day::B, Day::C]
@@ -658,7 +693,7 @@ mod tests {
             madcow(Day::B, Lift::Deadlift, 100.0, &[5, 5, 5, 5]),
             madcow(Day::C, Lift::Squat, 100.0, &[5, 5, 5, 5, 3, 8]),
         ];
-        let plans = upcoming(&history, &madcow_settings(), 2);
+        let plans = upcoming(&history, &madcow_settings(), 2, 0.0);
         assert_eq!(plans[0].day, Day::A);
         assert_eq!(weight_of(&plans[0], Lift::Squat), 102.5);
         assert_eq!(weight_of(&plans[1], Lift::Deadlift), 105.0);
@@ -692,6 +727,26 @@ mod tests {
         assert!(!madcow(Day::A, Lift::Squat, 100.0, &[5, 5, 5, 5, 5, 5]).is_valid());
         assert!(madcow(Day::B, Lift::Incline, 40.0, &[5, 5, 5, 5]).is_valid());
         assert!(!session(Day::B, Lift::Incline, 40.0, &[5]).is_valid());
+    }
+
+    #[test]
+    fn long_break_deloads_only_the_next_workout() {
+        let history = [session(Day::A, Lift::Squat, 60.0, &FULL)];
+        let squat_after = |days_off: f64| {
+            let plans = upcoming(&history, &Settings::default(), 2, days_off);
+            (
+                plans[0].break_deload_pct,
+                weight_of(&plans[0], Lift::Squat),
+                weight_of(&plans[1], Lift::Squat),
+            )
+        };
+        assert_eq!(squat_after(13.0), (0, 62.5, 65.0));
+        assert_eq!(squat_after(14.0), (10, 55.0, 57.5));
+        assert_eq!(squat_after(21.0), (20, 50.0, 52.5));
+        assert_eq!(squat_after(200.0), (30, 42.5, 45.0));
+        let plan = &upcoming(&[], &Settings::default(), 1, 200.0)[0];
+        assert_eq!(plan.break_deload_pct, 0);
+        assert_eq!(set_weights(plan, Lift::Squat)[0], (20.0, 5));
     }
 
     #[test]

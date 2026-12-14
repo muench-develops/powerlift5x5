@@ -15,6 +15,9 @@
       </div>
       <span class="badge">{next.day}</span>
     </div>
+    {#if next.break_deload_pct > 0}
+      <p class="notice" role="status">Lange Pause: heute {next.break_deload_pct} % leichter, danach geht es normal weiter.</p>
+    {/if}
     <ul class="card">
       {#each next.lifts as l (l.lift)}
         <li><span>{liftNames[l.lift]}</span><span class="sets-label">{setsLabel(l.sets)}</span></li>
