@@ -15,7 +15,7 @@ concurrency:
 jobs:
   editorconfig:
     name: editorconfig-checker
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: editorconfig-checker/action-editorconfig-checker@v3.0.0
@@ -23,7 +23,7 @@ jobs:
 
   trivy:
     name: Trivy (fs scan)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: aquasecurity/trivy-action@v0.36.0
@@ -36,7 +36,7 @@ jobs:
 
   megalinter:
     name: MegaLinter
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
     permissions:
       contents: read
     steps:
@@ -55,7 +55,8 @@ jobs:
 
   rust:
     name: Rust (fmt, clippy, test)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
+    container: rust:1
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: Swatinem/rust-cache@v2.9.3
@@ -65,7 +66,7 @@ jobs:
 
   web:
     name: Web (check, test, build)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
     defaults:
       run:
         working-directory: web
@@ -84,7 +85,7 @@ jobs:
   image:
     name: Docker image (build, smoke test, scan, publish on main)
     needs: [rust, web]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homeserver]
     permissions:
       contents: read
       packages: write
@@ -93,15 +94,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - run: docker build -t "$IMAGE:${{ github.sha }}" .
+      # Random host port and a per-run name: the runner is a shared home server.
       - name: Smoke test
         run: |
-          docker run -d --name app --read-only -p 8080:8080 "$IMAGE:${{ github.sha }}"
-          for _ in $(seq 1 20); do curl -fs localhost:8080/api/next && break; sleep 1; done
+          name="powerlift5x5-ci-${{ github.run_id }}"
+          echo "SMOKE_CONTAINER=$name" >> "$GITHUB_ENV"
+          docker run -d --name "$name" --read-only -p 127.0.0.1::8080 "$IMAGE:${{ github.sha }}"
+          url="http://$(docker port "$name" 8080 | head -1)"
+          for _ in $(seq 1 20); do curl -fs "$url/api/next" && break; sleep 1; done
           curl -fs -X POST -H 'content-type: application/json' \
             -d '{"day":"A","lifts":[{"lift":"squat","weight_kg":20,"reps":[5,5,5,5,5]}]}' \
-            localhost:8080/api/workouts
-          curl -fs localhost:8080/api/next | grep -q '"day":"B"'
-          curl -fs localhost:8080/ | grep -q '<div id="app">'
+            "$url/api/workouts"
+          curl -fs "$url/api/next" | grep -q '"day":"B"'
+          curl -fs "$url/" | grep -q '<div id="app">'
+      - name: Remove smoke test container
+        if: always()
+        run: docker rm -fv "$SMOKE_CONTAINER" || true
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}:${{ github.sha }}
