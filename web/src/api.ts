@@ -1,0 +1,27 @@
+export type Lift = 'squat' | 'bench' | 'row' | 'ohp' | 'deadlift'
+export type Day = 'A' | 'B'
+export type PlannedLift = { lift: Lift; weight_kg: number; sets: number; reps: number }
+export type Plan = { day: Day; lifts: PlannedLift[] }
+export type LoggedLift = { lift: Lift; weight_kg: number; reps: number[] }
+export type Logged = { id: number; logged_at: string; day: Day; lifts: LoggedLift[] }
+
+export const liftNames: Record<Lift, string> = {
+  squat: 'Kniebeuge',
+  bench: 'Bankdrücken',
+  row: 'Langhantelrudern',
+  ohp: 'Schulterdrücken',
+  deadlift: 'Kreuzheben',
+}
+
+export const kg = (n: number) => `${n.toLocaleString('de-DE')} kg`
+
+// SQLite datetime('now') is UTC without a zone marker.
+export const localDate = (utc: string) =>
+  new Date(`${utc.replace(' ', 'T')}Z`).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' })
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init)
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  const text = await res.text()
+  return text ? JSON.parse(text) : (undefined as T)
+}

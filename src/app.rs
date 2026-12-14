@@ -12,7 +12,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::program::{Plan, Workout, next_workout};
+use crate::program::{Plan, Workout, upcoming};
 
 // shortcut: one connection behind a mutex, fine for a single user; switch to a pool if it ever gets concurrent users.
 type Db = Arc<Mutex<Connection>>;
@@ -42,7 +42,7 @@ pub fn router(conn: Connection, static_dir: &str) -> Router {
     let spa =
         ServeDir::new(static_dir).fallback(ServeFile::new(format!("{static_dir}/index.html")));
     Router::new()
-        .route("/api/next", get(next))
+        .route("/api/upcoming", get(upcoming_plans))
         .route("/api/workouts", get(list).post(create))
         .route("/api/workouts/last", delete(undo_last))
         .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
@@ -79,9 +79,9 @@ async fn list(State(db): State<Db>) -> ApiResult<Json<Vec<LoggedWorkout>>> {
     history(&db).map(Json)
 }
 
-async fn next(State(db): State<Db>) -> ApiResult<Json<Plan>> {
+async fn upcoming_plans(State(db): State<Db>) -> ApiResult<Json<Vec<Plan>>> {
     let workouts: Vec<Workout> = history(&db)?.into_iter().map(|w| w.workout).collect();
-    Ok(Json(next_workout(&workouts)))
+    Ok(Json(upcoming(&workouts, 3)))
 }
 
 async fn create(State(db): State<Db>, Json(workout): Json<Workout>) -> ApiResult<StatusCode> {
@@ -150,11 +150,11 @@ mod tests {
     #[tokio::test]
     async fn logging_a_workout_advances_the_plan() {
         let app = app();
-        let (status, plan) = send(&app, "GET", "/api/next", None).await;
+        let (status, plan) = send(&app, "GET", "/api/upcoming", None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(plan["day"], "A");
+        assert_eq!(plan[0]["day"], "A");
         assert_eq!(
-            plan["lifts"][0],
+            plan[0]["lifts"][0],
             json!({"lift": "squat", "weight_kg": 20.0, "sets": 5, "reps": 5})
         );
 
@@ -162,9 +162,9 @@ mod tests {
         let (status, _) = send(&app, "POST", "/api/workouts", Some(workout)).await;
         assert_eq!(status, StatusCode::CREATED);
 
-        let (_, plan) = send(&app, "GET", "/api/next", None).await;
-        assert_eq!(plan["day"], "B");
-        assert_eq!(plan["lifts"][0]["weight_kg"], 22.5);
+        let (_, plan) = send(&app, "GET", "/api/upcoming", None).await;
+        assert_eq!(plan[0]["day"], "B");
+        assert_eq!(plan[0]["lifts"][0]["weight_kg"], 22.5);
 
         let (_, list) = send(&app, "GET", "/api/workouts", None).await;
         assert_eq!(list[0]["day"], "A");
@@ -207,7 +207,7 @@ mod tests {
         let (_, list) = send(&app, "GET", "/api/workouts", None).await;
         assert_eq!(list.as_array().unwrap().len(), 1);
         assert_eq!(list[0]["day"], "A");
-        let (_, plan) = send(&app, "GET", "/api/next", None).await;
-        assert_eq!(plan["day"], "B");
+        let (_, plan) = send(&app, "GET", "/api/upcoming", None).await;
+        assert_eq!(plan[0]["day"], "B");
     }
 }
