@@ -120,11 +120,11 @@ jobs:
           docker run -d --name "$name" --read-only "$IMAGE:${{ github.sha }}"
           http() { docker run --rm --network "container:$name" curlimages/curl:8.24.0 -fs "$@"; }
           app=127.0.0.1:8080 # DevSkim: ignore DS162092
-          for _ in $(seq 1 20); do http "$app/api/next" >/dev/null && break; sleep 1; done
+          for _ in $(seq 1 20); do http "$app/api/upcoming" >/dev/null && break; sleep 1; done
           http -X POST -H 'content-type: application/json' \
             -d '{"day":"A","lifts":[{"lift":"squat","weight_kg":20,"reps":[5,5,5,5,5]}]}' \
             "$app/api/workouts"
-          http "$app/api/next" | grep -q '"day":"B"'
+          http "$app/api/upcoming" | grep -q '^\[{"day":"B"'
           http "$app/" | grep -q '<div id="app">'
       - name: Remove smoke test container
         if: always()

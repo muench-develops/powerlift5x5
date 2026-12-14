@@ -141,6 +141,35 @@ pub fn next_workout(history: &[Workout]) -> Plan {
     Plan { day, lifts }
 }
 
+impl Plan {
+    fn as_completed(&self) -> Workout {
+        Workout {
+            day: self.day,
+            lifts: self
+                .lifts
+                .iter()
+                .map(|l| LiftLog {
+                    lift: l.lift,
+                    weight_kg: l.weight_kg,
+                    reps: vec![l.reps; usize::from(l.sets)],
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The next `count` workouts, assuming each one is completed in full.
+pub fn upcoming(history: &[Workout], count: usize) -> Vec<Plan> {
+    let mut projected = history.to_vec();
+    (0..count)
+        .map(|_| {
+            let plan = next_workout(&projected);
+            projected.push(plan.as_completed());
+            plan
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +290,23 @@ mod tests {
         twice.lifts.push(twice.lifts[0].clone());
         assert!(!twice.is_valid());
         assert!(!session(Day::A, Lift::Squat, 60.0, &[]).is_valid());
+    }
+
+    #[test]
+    fn upcoming_projects_success_forward() {
+        let plans = upcoming(&[session(Day::B, Lift::Squat, 60.0, &MISSED)], 3);
+        assert_eq!(
+            plans.iter().map(|p| p.day).collect::<Vec<_>>(),
+            [Day::A, Day::B, Day::A]
+        );
+        assert_eq!(
+            plans
+                .iter()
+                .map(|p| weight_of(p, Lift::Squat))
+                .collect::<Vec<_>>(),
+            [60.0, 62.5, 65.0]
+        );
+        assert_eq!(weight_of(&plans[1], Lift::Deadlift), 40.0);
     }
 
     #[test]
