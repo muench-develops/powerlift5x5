@@ -8,11 +8,11 @@ use axum::{
     http::StatusCode,
     routing::{any, delete, get},
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::program::{Plan, Workout, upcoming};
+use crate::program::{Plan, Settings, Workout, upcoming};
 
 // shortcut: one connection behind a mutex, fine for a single user; switch to a pool if it ever gets concurrent users.
 type Db = Arc<Mutex<Connection>>;
@@ -33,6 +33,10 @@ pub fn open_db(path: &str) -> rusqlite::Result<Connection> {
             id INTEGER PRIMARY KEY,
             logged_at TEXT NOT NULL DEFAULT (datetime('now')),
             data TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            data TEXT NOT NULL
         );",
     )?;
     Ok(conn)
@@ -45,6 +49,7 @@ pub fn router(conn: Connection, static_dir: &str) -> Router {
         .route("/api/upcoming", get(upcoming_plans))
         .route("/api/workouts", get(list).post(create))
         .route("/api/workouts/last", delete(undo_last))
+        .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/{*rest}", any(|| async { StatusCode::NOT_FOUND }))
         .fallback_service(spa)
         .with_state(Arc::new(Mutex::new(conn)))
@@ -79,9 +84,40 @@ async fn list(State(db): State<Db>) -> ApiResult<Json<Vec<LoggedWorkout>>> {
     history(&db).map(Json)
 }
 
+fn settings(db: &Db) -> ApiResult<Settings> {
+    let data: Option<String> = db
+        .lock()
+        .map_err(internal)?
+        .query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0))
+        .optional()
+        .map_err(internal)?;
+    data.map_or(Ok(Settings::default()), |d| {
+        serde_json::from_str(&d).map_err(internal)
+    })
+}
+
 async fn upcoming_plans(State(db): State<Db>) -> ApiResult<Json<Vec<Plan>>> {
     let workouts: Vec<Workout> = history(&db)?.into_iter().map(|w| w.workout).collect();
-    Ok(Json(upcoming(&workouts, 3)))
+    Ok(Json(upcoming(&workouts, &settings(&db)?, 3)))
+}
+
+async fn get_settings(State(db): State<Db>) -> ApiResult<Json<Settings>> {
+    settings(&db).map(Json)
+}
+
+async fn put_settings(State(db): State<Db>, Json(new): Json<Settings>) -> ApiResult<StatusCode> {
+    if !new.is_valid() {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let data = serde_json::to_string(&new).map_err(internal)?;
+    db.lock()
+        .map_err(internal)?
+        .execute(
+            "INSERT INTO settings (id, data) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+            [data],
+        )
+        .map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn create(State(db): State<Db>, Json(workout): Json<Workout>) -> ApiResult<StatusCode> {
@@ -189,6 +225,26 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let (status, _) = send(&app, "GET", "/api/workout", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn settings_round_trip_and_drive_the_plan() {
+        let app = app();
+        let (status, mut s) = send(&app, "GET", "/api/settings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(s["days"], json!([1, 3, 5]));
+
+        s["lifts"]["squat"]["start_kg"] = json!(60.0);
+        let (status, _) = send(&app, "PUT", "/api/settings", Some(s.clone())).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, saved) = send(&app, "GET", "/api/settings", None).await;
+        assert_eq!(saved, s);
+        let (_, plan) = send(&app, "GET", "/api/upcoming", None).await;
+        assert_eq!(plan[0]["lifts"][0]["weight_kg"], 60.0);
+
+        s["days"] = json!([]);
+        let (status, _) = send(&app, "PUT", "/api/settings", Some(s)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]
