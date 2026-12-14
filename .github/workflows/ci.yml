@@ -119,12 +119,13 @@ jobs:
           echo "SMOKE_CONTAINER=$name" >> "$GITHUB_ENV"
           docker run -d --name "$name" --read-only "$IMAGE:${{ github.sha }}"
           http() { docker run --rm --network "container:$name" curlimages/curl:8.24.0 -fs "$@"; }
-          for _ in $(seq 1 20); do http localhost:8080/api/next >/dev/null && break; sleep 1; done
+          app="http://127.0.0.1:8080" # DevSkim: ignore DS162092,DS137138
+          for _ in $(seq 1 20); do http "$app/api/next" >/dev/null && break; sleep 1; done
           http -X POST -H 'content-type: application/json' \
             -d '{"day":"A","lifts":[{"lift":"squat","weight_kg":20,"reps":[5,5,5,5,5]}]}' \
-            localhost:8080/api/workouts
-          http localhost:8080/api/next | grep -q '"day":"B"'
-          http localhost:8080/ | grep -q '<div id="app">'
+            "$app/api/workouts"
+          http "$app/api/next" | grep -q '"day":"B"'
+          http "$app/" | grep -q '<div id="app">'
       - name: Remove smoke test container
         if: always()
         run: docker rm -fv "$SMOKE_CONTAINER" || true
