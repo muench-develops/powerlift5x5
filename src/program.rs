@@ -1,9 +1,11 @@
 //! 5x5 program rules: which workout is next and what weight each lift gets.
 //! Pure functions over the logged history; no I/O.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum Lift {
     Squat,
@@ -46,6 +48,26 @@ pub struct Plan {
     pub lifts: Vec<PlannedLift>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct LiftSettings {
+    pub start_kg: f64,
+    pub increment_kg: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Settings {
+    pub lifts: BTreeMap<Lift, LiftSettings>,
+    /// Training weekdays, 0 = Sunday (as JavaScript `Date.getDay`).
+    pub days: Vec<u8>,
+}
+
+const ALL_LIFTS: [Lift; 5] = [
+    Lift::Squat,
+    Lift::Bench,
+    Lift::Row,
+    Lift::Ohp,
+    Lift::Deadlift,
+];
 const BAR_KG: f64 = 20.0;
 const PLATE_STEP_KG: f64 = 2.5;
 const FAILS_BEFORE_DELOAD: u8 = 3;
@@ -56,12 +78,46 @@ impl Lift {
         if self == Lift::Deadlift { 1 } else { 5 }
     }
 
-    fn increment_kg(self) -> f64 {
-        if self == Lift::Deadlift { 5.0 } else { 2.5 }
+    fn default_settings(self) -> LiftSettings {
+        if self == Lift::Deadlift {
+            LiftSettings {
+                start_kg: 40.0,
+                increment_kg: 5.0,
+            }
+        } else {
+            LiftSettings {
+                start_kg: BAR_KG,
+                increment_kg: 2.5,
+            }
+        }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            lifts: ALL_LIFTS.map(|l| (l, l.default_settings())).into(),
+            days: vec![1, 3, 5],
+        }
+    }
+}
+
+impl Settings {
+    fn lift(&self, lift: Lift) -> LiftSettings {
+        self.lifts
+            .get(&lift)
+            .copied()
+            .unwrap_or_else(|| lift.default_settings())
     }
 
-    fn start_kg(self) -> f64 {
-        if self == Lift::Deadlift { 40.0 } else { BAR_KG }
+    /// Trust boundary for `PUT /api/settings`.
+    pub fn is_valid(&self) -> bool {
+        self.lifts
+            .values()
+            .all(|l| (0.0..=500.0).contains(&l.start_kg) && (0.0..=50.0).contains(&l.increment_kg))
+            && !self.days.is_empty()
+            && self.days.len() <= 7
+            && self.days.iter().all(|&d| d < 7)
     }
 }
 
@@ -93,13 +149,15 @@ fn succeeded(log: &LiftLog) -> bool {
     log.reps.len() >= usize::from(log.lift.sets()) && log.reps.iter().all(|&r| r >= REPS)
 }
 
-fn deload(weight_kg: f64) -> f64 {
-    ((weight_kg * 0.9 / PLATE_STEP_KG).floor() * PLATE_STEP_KG).max(BAR_KG)
+/// 10 % lighter, rounded down to a plate step, never below the empty bar (or a lighter start weight).
+fn deload(weight_kg: f64, start_kg: f64) -> f64 {
+    ((weight_kg * 0.9 / PLATE_STEP_KG).floor() * PLATE_STEP_KG).max(BAR_KG.min(start_kg))
 }
 
 /// Weight to attempt next time for `lift`, replaying every logged session in order.
-fn next_weight(lift: Lift, history: &[Workout]) -> f64 {
-    let mut weight = lift.start_kg();
+fn next_weight(lift: Lift, history: &[Workout], settings: &Settings) -> f64 {
+    let cfg = settings.lift(lift);
+    let mut weight = cfg.start_kg;
     let mut fails = 0;
     for log in history
         .iter()
@@ -107,13 +165,13 @@ fn next_weight(lift: Lift, history: &[Workout]) -> f64 {
         .filter(|l| l.lift == lift)
     {
         if succeeded(log) {
-            weight = log.weight_kg + lift.increment_kg();
+            weight = log.weight_kg + cfg.increment_kg;
             fails = 0;
         } else {
             fails += 1;
             weight = if fails >= FAILS_BEFORE_DELOAD {
                 fails = 0;
-                deload(log.weight_kg)
+                deload(log.weight_kg, cfg.start_kg)
             } else {
                 log.weight_kg
             };
@@ -123,7 +181,7 @@ fn next_weight(lift: Lift, history: &[Workout]) -> f64 {
 }
 
 /// The recommended next workout, given history ordered oldest first.
-pub fn next_workout(history: &[Workout]) -> Plan {
+pub fn next_workout(history: &[Workout], settings: &Settings) -> Plan {
     let day = match history.last() {
         Some(Workout { day: Day::A, .. }) => Day::B,
         _ => Day::A,
@@ -133,7 +191,7 @@ pub fn next_workout(history: &[Workout]) -> Plan {
         .into_iter()
         .map(|lift| PlannedLift {
             lift,
-            weight_kg: next_weight(lift, history),
+            weight_kg: next_weight(lift, history, settings),
             sets: lift.sets(),
             reps: REPS,
         })
@@ -159,11 +217,11 @@ impl Plan {
 }
 
 /// The next `count` workouts, assuming each one is completed in full.
-pub fn upcoming(history: &[Workout], count: usize) -> Vec<Plan> {
+pub fn upcoming(history: &[Workout], settings: &Settings, count: usize) -> Vec<Plan> {
     let mut projected = history.to_vec();
     (0..count)
         .map(|_| {
-            let plan = next_workout(&projected);
+            let plan = next_workout(&projected, settings);
             projected.push(plan.as_completed());
             plan
         })
@@ -185,6 +243,10 @@ mod tests {
         }
     }
 
+    fn next_workout_default(history: &[Workout]) -> Plan {
+        next_workout(history, &Settings::default())
+    }
+
     fn weight_of(plan: &Plan, lift: Lift) -> f64 {
         plan.lifts
             .iter()
@@ -198,7 +260,7 @@ mod tests {
 
     #[test]
     fn first_workout_is_a_with_empty_bar() {
-        let plan = next_workout(&[]);
+        let plan = next_workout_default(&[]);
         assert_eq!(plan.day, Day::A);
         assert_eq!(
             plan.lifts,
@@ -213,7 +275,7 @@ mod tests {
 
     #[test]
     fn days_alternate_and_b_has_deadlift_one_by_five() {
-        let plan = next_workout(&[session(Day::A, Lift::Squat, 20.0, &FULL)]);
+        let plan = next_workout_default(&[session(Day::A, Lift::Squat, 20.0, &FULL)]);
         assert_eq!(plan.day, Day::B);
         let dl = plan
             .lifts
@@ -222,7 +284,7 @@ mod tests {
             .unwrap();
         assert_eq!((dl.weight_kg, dl.sets, dl.reps), (40.0, 1, 5));
         assert_eq!(
-            next_workout(&[session(Day::B, Lift::Squat, 20.0, &FULL)]).day,
+            next_workout_default(&[session(Day::B, Lift::Squat, 20.0, &FULL)]).day,
             Day::A
         );
     }
@@ -233,20 +295,20 @@ mod tests {
             session(Day::B, Lift::Deadlift, 100.0, &[5]),
             session(Day::A, Lift::Squat, 60.0, &FULL),
         ];
-        let plan = next_workout(&history);
+        let plan = next_workout_default(&history);
         assert_eq!(weight_of(&plan, Lift::Squat), 62.5);
         assert_eq!(weight_of(&plan, Lift::Deadlift), 105.0);
     }
 
     #[test]
     fn failure_repeats_weight() {
-        let plan = next_workout(&[session(Day::B, Lift::Squat, 60.0, &MISSED)]);
+        let plan = next_workout_default(&[session(Day::B, Lift::Squat, 60.0, &MISSED)]);
         assert_eq!(weight_of(&plan, Lift::Squat), 60.0);
     }
 
     #[test]
     fn missing_sets_count_as_failure() {
-        let plan = next_workout(&[session(Day::B, Lift::Squat, 60.0, &[5, 5, 5])]);
+        let plan = next_workout_default(&[session(Day::B, Lift::Squat, 60.0, &[5, 5, 5])]);
         assert_eq!(weight_of(&plan, Lift::Squat), 60.0);
     }
 
@@ -257,7 +319,10 @@ mod tests {
             session(Day::B, Lift::Squat, 60.0, &MISSED),
             session(Day::A, Lift::Squat, 60.0, &MISSED),
         ];
-        assert_eq!(weight_of(&next_workout(&history), Lift::Squat), 52.5);
+        assert_eq!(
+            weight_of(&next_workout_default(&history), Lift::Squat),
+            52.5
+        );
     }
 
     #[test]
@@ -268,7 +333,10 @@ mod tests {
             session(Day::A, Lift::Squat, 60.0, &FULL),
             session(Day::B, Lift::Squat, 62.5, &MISSED),
         ];
-        assert_eq!(weight_of(&next_workout(&history), Lift::Squat), 62.5);
+        assert_eq!(
+            weight_of(&next_workout_default(&history), Lift::Squat),
+            62.5
+        );
     }
 
     #[test]
@@ -294,7 +362,11 @@ mod tests {
 
     #[test]
     fn upcoming_projects_success_forward() {
-        let plans = upcoming(&[session(Day::B, Lift::Squat, 60.0, &MISSED)], 3);
+        let plans = upcoming(
+            &[session(Day::B, Lift::Squat, 60.0, &MISSED)],
+            &Settings::default(),
+            3,
+        );
         assert_eq!(
             plans.iter().map(|p| p.day).collect::<Vec<_>>(),
             [Day::A, Day::B, Day::A]
@@ -310,7 +382,49 @@ mod tests {
     }
 
     #[test]
+    fn settings_change_start_weight_and_increment() {
+        let mut settings = Settings::default();
+        settings.lifts.insert(
+            Lift::Squat,
+            LiftSettings {
+                start_kg: 60.0,
+                increment_kg: 5.0,
+            },
+        );
+        assert_eq!(weight_of(&next_workout(&[], &settings), Lift::Squat), 60.0);
+        let history = [session(Day::B, Lift::Squat, 60.0, &FULL)];
+        assert_eq!(
+            weight_of(&next_workout(&history, &settings), Lift::Squat),
+            65.0
+        );
+    }
+
+    #[test]
+    fn settings_validation() {
+        assert!(Settings::default().is_valid());
+        for days in [vec![], vec![7]] {
+            assert!(
+                !Settings {
+                    days,
+                    ..Default::default()
+                }
+                .is_valid()
+            );
+        }
+        let mut bad = Settings::default();
+        bad.lifts.insert(
+            Lift::Row,
+            LiftSettings {
+                start_kg: f64::NAN,
+                increment_kg: 2.5,
+            },
+        );
+        assert!(!bad.is_valid());
+    }
+
+    #[test]
     fn deload_never_goes_below_empty_bar() {
-        assert_eq!(deload(20.0), 20.0);
+        assert_eq!(deload(20.0, 20.0), 20.0);
+        assert_eq!(deload(15.0, 15.0), 15.0);
     }
 }

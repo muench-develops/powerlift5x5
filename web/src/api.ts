@@ -4,6 +4,8 @@ export type PlannedLift = { lift: Lift; weight_kg: number; sets: number; reps: n
 export type Plan = { day: Day; lifts: PlannedLift[] }
 export type LoggedLift = { lift: Lift; weight_kg: number; reps: number[] }
 export type Logged = { id: number; logged_at: string; day: Day; lifts: LoggedLift[] }
+export type LiftSettings = { start_kg: number; increment_kg: number }
+export type Settings = { lifts: Record<Lift, LiftSettings>; days: number[] }
 
 export const liftNames: Record<Lift, string> = {
   squat: 'Kniebeuge',
@@ -16,8 +18,11 @@ export const liftNames: Record<Lift, string> = {
 export const kg = (n: number) => `${n.toLocaleString('de-DE')} kg`
 
 // SQLite datetime('now') is UTC without a zone marker.
+export const parseUtc = (utc: string) => new Date(`${utc.replace(' ', 'T')}Z`)
+
+export const longDate = (d: Date) => d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })
 export const localDate = (utc: string) =>
-  new Date(`${utc.replace(' ', 'T')}Z`).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' })
+  parseUtc(utc).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' })
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init)

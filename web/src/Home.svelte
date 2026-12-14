@@ -1,14 +1,17 @@
 <script lang="ts">
-  import { kg, liftNames, type Plan } from './api'
+  import { kg, liftNames, longDate, type Plan } from './api'
 
-  let { plans, onstart }: { plans: Plan[]; onstart: () => void } = $props()
+  let { plans, dates, onstart }: { plans: Plan[]; dates: Date[]; onstart: () => void } = $props()
   const [next, ...later] = $derived(plans)
 </script>
 
 {#if next}
   <section class="hero">
     <div class="title">
-      <h1>Nächstes Workout</h1>
+      <div>
+        <h1>Nächstes Workout</h1>
+        {#if dates[0]}<span class="muted-text">{longDate(dates[0])}</span>{/if}
+      </div>
       <span class="badge">{next.day}</span>
     </div>
     <ul class="card">
@@ -20,9 +23,11 @@
   </section>
 
   {#if later.length}
-    <h2>Danach</h2>
+    <h2>Anstehende Workouts</h2>
     {#each later as p, i (i)}
-      <div class="title small"><span>Workout {p.day}</span><span class="badge">{p.day}</span></div>
+      <div class="title small">
+        <span>{dates[i + 1] ? longDate(dates[i + 1]) : `Workout ${p.day}`}</span><span class="badge">{p.day}</span>
+      </div>
       <ul class="card muted">
         {#each p.lifts as l (l.lift)}
           <li><span>{liftNames[l.lift]}</span><span>{l.sets}×{l.reps} {kg(l.weight_kg)}</span></li>

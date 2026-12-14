@@ -10,7 +10,7 @@ Tests (`#[cfg(test)]`, `web/src/*.test.ts`) and CI files do not ship in the imag
 
 ## Principals
 
-- P1 LAN client / browser: anyone who reaches port 8080. Controls: HTTP method, path, headers, JSON body. Trusted for: reading and adding workouts, and undoing the latest one (no auth by design, assumed).
+- P1 LAN client / browser: anyone who reaches port 8080. Controls: HTTP method, path, headers, JSON body. Trusted for: reading and adding workouts, undoing the latest one, and changing settings (no auth by design, assumed).
 - P2 Operator: runs the container. Controls: env vars `DB_PATH`, `STATIC_DIR`, `BIND_ADDR`, the `/data` volume. Trusted for: everything.
 - P3 CI on `main`: builds and publishes the image to GHCR. Controls: the published image. Trusted for: release.
 
@@ -40,12 +40,13 @@ Tests (`#[cfg(test)]`, `web/src/*.test.ts`) and CI files do not ship in the imag
 
 - paths: `src/**`, `web/src/**`
 - reached by: P1
-- input: request path, JSON body of `POST /api/workouts`, `DELETE /api/workouts/last`
+- input: request path, JSON body of `POST /api/workouts` and `PUT /api/settings`, `DELETE /api/workouts/last`
 - invariants:
   - I1 Every stored workout passes `Workout::is_valid` before insert. Enforced: `src/app.rs` `create`, `src/program.rs` `Workout::is_valid`.
-  - I2 SQL uses bound parameters only. Enforced: `src/app.rs` `create`, `history`.
+  - I2 SQL uses bound parameters only. Enforced: `src/app.rs` `create`, `history`, `put_settings`.
+  - I6 Stored settings pass `Settings::is_valid` before write. Enforced: `src/app.rs` `put_settings`, `src/program.rs` `Settings::is_valid`.
   - I3 Static files are served only from `STATIC_DIR`. Enforced: `src/app.rs` `router` (tower-http `ServeDir`).
-- sinks: SQLite insert and delete of the latest row, file reads under `STATIC_DIR`
+- sinks: SQLite insert and delete of the latest workout row, upsert of the single settings row, file reads under `STATIC_DIR`
 
 ### S2 Build and release
 
