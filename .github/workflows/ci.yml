@@ -15,7 +15,7 @@ concurrency:
 jobs:
   editorconfig:
     name: editorconfig-checker
-    runs-on: [self-hosted, homeserver]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +27,7 @@ jobs:
 
   trivy:
     name: Trivy (fs scan)
-    runs-on: [self-hosted, homeserver]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +43,7 @@ jobs:
 
   megalinter:
     name: MegaLinter
-    runs-on: [self-hosted, homeserver]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -51,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # The runner itself runs in Docker: a bind mount would show MegaLinter an empty folder, so copy the checkout in.
+      # Copy the checkout in rather than bind-mount it, so this also works on a runner that itself runs in Docker.
       - name: MegaLinter
         run: |
           cid=$(docker create -e VALIDATE_ALL_CODEBASE=true -e DEFAULT_WORKSPACE=/tmp/lint ghcr.io/oxsecurity/megalinter:v10.2.0)
@@ -71,7 +71,7 @@ jobs:
 
   rust:
     name: Rust (fmt, clippy, test)
-    runs-on: [self-hosted, homeserver]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,7 +80,7 @@ jobs:
 
   web:
     name: Web (check, test, build)
-    runs-on: [self-hosted, homeserver]
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: web
@@ -101,7 +101,7 @@ jobs:
   image:
     name: Docker image (build, smoke test, scan, publish on main)
     needs: [rust, web]
-    runs-on: [self-hosted, homeserver]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -112,7 +112,7 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t "$IMAGE:${{ github.sha }}" .
-      # The runner is itself a container, so it cannot reach host ports: curl from inside the app's network namespace.
+      # Curl from inside the app's network namespace, so this also works on a runner that itself runs in Docker.
       - name: Smoke test
         run: |
           name="powerlift5x5-ci-${{ github.run_id }}"
