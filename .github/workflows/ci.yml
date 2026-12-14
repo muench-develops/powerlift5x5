@@ -17,17 +17,24 @@ jobs:
     name: editorconfig-checker
     runs-on: [self-hosted, homeserver]
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: editorconfig-checker/action-editorconfig-checker@v3.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: editorconfig-checker/action-editorconfig-checker@51f63319f592f97930c73d9c46184d20bd206393 # v3.0.0
+        with:
+          version: v4.0.2
       - run: editorconfig-checker
 
   trivy:
     name: Trivy (fs scan)
     runs-on: [self-hosted, homeserver]
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: aquasecurity/trivy-action@v0.36.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
           scan-type: fs
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
@@ -40,8 +47,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       # The runner itself runs in Docker: a bind mount would show MegaLinter an empty folder, so copy the checkout in.
       - name: MegaLinter
@@ -55,7 +63,7 @@ jobs:
         run: |
           docker cp "$ML_CONTAINER:/tmp/lint/megalinter-reports" . || true
           docker rm -f "$ML_CONTAINER" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: megalinter-reports
@@ -65,7 +73,9 @@ jobs:
     name: Rust (fmt, clippy, test)
     runs-on: [self-hosted, homeserver]
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: docker build --target rust-test .
 
   web:
@@ -75,8 +85,10 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -96,15 +108,17 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: docker build -t "$IMAGE:${{ github.sha }}" .
       # Random host port and a per-run name: the runner is a shared home server.
       - name: Smoke test
         run: |
           name="powerlift5x5-ci-${{ github.run_id }}"
           echo "SMOKE_CONTAINER=$name" >> "$GITHUB_ENV"
-          docker run -d --name "$name" --read-only -p 127.0.0.1::8080 "$IMAGE:${{ github.sha }}"
-          url="http://$(docker port "$name" 8080 | head -1)"
+          docker run -d --name "$name" --read-only -p 127.0.0.1::8080 "$IMAGE:${{ github.sha }}" # DevSkim: ignore DS162092
+          url="http://$(docker port "$name" 8080 | head -1)" # DevSkim: ignore DS137138
           for _ in $(seq 1 20); do curl -fs "$url/api/next" && break; sleep 1; done
           curl -fs -X POST -H 'content-type: application/json' \
             -d '{"day":"A","lifts":[{"lift":"squat","weight_kg":20,"reps":[5,5,5,5,5]}]}' \
@@ -114,14 +128,15 @@ jobs:
       - name: Remove smoke test container
         if: always()
         run: docker rm -fv "$SMOKE_CONTAINER" || true
-      - uses: aquasecurity/trivy-action@v0.36.0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           image-ref: ${{ env.IMAGE }}:${{ github.sha }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
