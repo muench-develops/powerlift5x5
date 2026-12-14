@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, parseUtc, type Logged, type Plan, type Settings } from './api'
+  import { api, parseUtc, programNames, type Logged, type Plan, type Settings } from './api'
   import { trainingDates } from './dates'
   import History from './History.svelte'
   import Home from './Home.svelte'
@@ -65,7 +65,7 @@
 
 <header>
   <small>Programm</small>
-  <strong>5×5</strong>
+  <strong>{settings ? programNames[settings.program] : '5×5'}</strong>
 </header>
 
 <main>

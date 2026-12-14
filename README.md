@@ -9,6 +9,11 @@ Rust (axum + SQLite) backend serving a Svelte SPA, shipped as one Docker image.
 - All reps hit: +2.5 kg next time (deadlift +5 kg). Start: empty 20 kg bar, deadlift 40 kg.
 - Missed reps: same weight again. Three failed sessions in a row: deload 10 %, rounded down to 2.5 kg.
 
+Madcow 5×5 (pick it under Einstellungen): A/B/C per week with sets ramping in 12.5 % steps to the top set.
+A: squat, bench, row 5×5 ramp. B: squat 4×5 (light), incline bench and deadlift 4×5 ramp. C: squat, bench, row
+4×5 ramp, a triple at top + increment, a back-off 8. Squat/bench/row go up after a full Friday, incline/deadlift
+after a full Wednesday; two missed weeks in a row deload 10 %. Switching programs starts from the start weights.
+
 The plan is derived from the logged history (`src/program.rs`); the database stores only completed workouts.
 
 ## Develop

@@ -92,7 +92,9 @@ fn settings(db: &Db) -> ApiResult<Settings> {
         .optional()
         .map_err(internal)?;
     data.map_or(Ok(Settings::default()), |d| {
-        serde_json::from_str(&d).map_err(internal)
+        serde_json::from_str::<Settings>(&d)
+            .map(Settings::with_all_lifts)
+            .map_err(internal)
     })
 }
 
@@ -191,7 +193,7 @@ mod tests {
         assert_eq!(plan[0]["day"], "A");
         assert_eq!(
             plan[0]["lifts"][0],
-            json!({"lift": "squat", "weight_kg": 20.0, "sets": 5, "reps": 5})
+            json!({"lift": "squat", "weight_kg": 20.0, "sets": vec![json!({"weight_kg": 20.0, "reps": 5}); 5]})
         );
 
         let workout = json!({"day": "A", "lifts": [{"lift": "squat", "weight_kg": 20.0, "reps": [5, 5, 5, 5, 5]}]});

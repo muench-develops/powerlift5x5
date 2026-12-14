@@ -103,12 +103,12 @@ section.card {
 
 .sets {
   display: flex;
-  gap: 0.5rem;
+  gap: 0.4rem;
 }
 
 .set {
-  width: 3rem;
-  height: 3rem;
+  width: 2.75rem;
+  height: 2.75rem;
   border-radius: 50%;
   border: 2px solid var(--line);
   background: var(--bg);
@@ -203,4 +203,21 @@ nav svg {
 
 .hero {
   margin-bottom: 2rem;
+}
+
+.set-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.set-col small {
+  color: var(--muted);
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.sets-label {
+  text-align: right;
 }

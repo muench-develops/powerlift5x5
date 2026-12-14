@@ -1,11 +1,18 @@
-export type Lift = 'squat' | 'bench' | 'row' | 'ohp' | 'deadlift'
-export type Day = 'A' | 'B'
-export type PlannedLift = { lift: Lift; weight_kg: number; sets: number; reps: number }
-export type Plan = { day: Day; lifts: PlannedLift[] }
+export type Lift = 'squat' | 'bench' | 'row' | 'ohp' | 'deadlift' | 'incline'
+export type Day = 'A' | 'B' | 'C'
+export type Program = 'five_by_five' | 'madcow'
+export type PlannedSet = { weight_kg: number; reps: number }
+export type PlannedLift = { lift: Lift; weight_kg: number; sets: PlannedSet[] }
+export type Plan = { day: Day; program: Program; lifts: PlannedLift[] }
 export type LoggedLift = { lift: Lift; weight_kg: number; reps: number[] }
 export type Logged = { id: number; logged_at: string; day: Day; lifts: LoggedLift[] }
 export type LiftSettings = { start_kg: number; increment_kg: number }
-export type Settings = { lifts: Record<Lift, LiftSettings>; days: number[] }
+export type Settings = { program: Program; lifts: Record<Lift, LiftSettings>; days: number[] }
+
+export const programNames: Record<Program, string> = {
+  five_by_five: '5×5 (A/B)',
+  madcow: 'Madcow 5×5 (A/B/C)',
+}
 
 export const liftNames: Record<Lift, string> = {
   squat: 'Kniebeuge',
@@ -13,6 +20,7 @@ export const liftNames: Record<Lift, string> = {
   row: 'Langhantelrudern',
   ohp: 'Schulterdrücken',
   deadlift: 'Kreuzheben',
+  incline: 'Schrägbankdrücken',
 }
 
 export const kg = (n: number) => `${n.toLocaleString('de-DE')} kg`

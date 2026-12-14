@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, liftNames, type Lift, type Settings } from './api'
+  import { api, liftNames, programNames, type Lift, type Program, type Settings } from './api'
 
   let { settings, onsaved }: { settings: Settings; onsaved: () => void } = $props()
 
@@ -31,6 +31,21 @@
 </script>
 
 <h1>Einstellungen</h1>
+
+<h2 class="section">Programm</h2>
+<div class="days" role="radiogroup" aria-label="Programm">
+  {#each Object.keys(programNames) as Program[] as p (p)}
+    <button class="day" class:on={draft.program === p} role="radio" aria-checked={draft.program === p} onclick={() => (draft.program = p)}
+      >{programNames[p]}</button
+    >
+  {/each}
+</div>
+{#if draft.program === 'madcow'}
+  <p class="muted-text">
+    Madcow: Startgewicht = schwerster Satz am Montag, Steigerung pro Woche. Kniebeuge, Bank und Rudern steigen nach einem
+    geschafften Freitag, Schrägbank und Kreuzheben nach einem geschafften Mittwoch.
+  </p>
+{/if}
 
 <h2 class="section">Trainingstage</h2>
 <div class="days" role="group" aria-label="Trainingstage">
