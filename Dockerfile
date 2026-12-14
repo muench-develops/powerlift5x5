@@ -5,7 +5,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# CI runs this stage (`docker build --target rust-test .`): the self-hosted runner has no Rust toolchain.
+# CI runs this stage (`docker build --target rust-test .`): the runner needs no Rust toolchain.
 FROM rust:1-slim AS rust-test
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
