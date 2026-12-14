@@ -1,0 +1,15 @@
+services:
+  powerlift5x5:
+    image: ghcr.io/muench-develops/powerlift5x5:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:
